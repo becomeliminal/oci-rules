@@ -1,3 +1,9 @@
+Version 0.1.2
+-------------
+    * oci_layer and oci_image accept CUDA device code (.cubin) whatever the
+      platform: a GPU runs it, not the host's processor.
+    * OciTool defaults to the released oci_tool 0.1.2.
+
 Version 0.1.1
 -------------
     * oci_import keeps a base's layers on disk once: its blobs are hard links
