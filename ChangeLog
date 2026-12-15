@@ -1,3 +1,11 @@
+Version 0.1.1
+-------------
+    * oci_import keeps a base's layers on disk once: its blobs are hard links
+      to the layout's, where they were a second copy.
+    * oci_pull takes a timeout, for a base too large to pull within the
+      build's own.
+    * OciTool defaults to the released oci_tool 0.1.1.
+
 Version 0.1.0
 -------------
     * First release: oci_layer, oci_pull, oci_import, oci_image,

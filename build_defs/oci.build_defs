@@ -229,6 +229,7 @@ def oci_pull(
         image:str,
         digest:str,
         platform:str=None,
+        timeout:int=0,
         visibility:list=None,
         test_only:bool=False,
         tool:str=None):
@@ -255,6 +256,8 @@ def oci_pull(
       digest: Its digest, sha256:<hex>, of an image or of an index.
       platform: The image to take; unset, the plugin's DefaultPlatform, and
         with neither the build fails.
+      timeout: Seconds the pull may take; unset, the build's own timeout. A
+        base of many gigabytes needs longer than that default.
       visibility: Visibility of the rule.
       test_only: If True, only tests may depend on it.
       tool: The oci-tool to run, overriding the plugin's OciTool.
@@ -274,6 +277,7 @@ def oci_pull(
         # URL, so it has the network.
         sandbox = False,
         test_only = test_only,
+        build_timeout = timeout,
         tools = [tool or CONFIG.OCI.OCI_TOOL],
     )
 

@@ -18,7 +18,7 @@ plugin_repo(
     name = "oci",
     owner = "becomeliminal",
     plugin = "oci-rules",
-    revision = "v0.1.0",
+    revision = "v0.1.1",
 )
 ```
 
@@ -183,6 +183,10 @@ the network, as a `remote_file` does, so it is not sandboxed. No credential is
 in it, so only a public image can be pulled: Docker Hub, ghcr.io, gcr.io,
 quay.io. Its output is an OCI image layout in plz-out, which `oci_import`
 reads, so a pulled base is checked as an imported one is.
+
+A base's layers are on disk once: `:base_blobs` are hard links to the
+layout's files. A base of many gigabytes can take longer to pull than a
+build action is given; `timeout` is the seconds this one may take.
 
 | output | |
 | --- | --- |

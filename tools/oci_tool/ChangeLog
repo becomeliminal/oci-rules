@@ -1,3 +1,8 @@
+Version 0.1.1
+-------------
+    * import hard-links each layer's blob to the layout's file, and copies it
+      only where the two cannot share one.
+
 Version 0.1.0
 -------------
     * First release, for darwin and linux on amd64 and arm64.
