@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/google/go-containerregistry/pkg/name"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
 
 	"github.com/becomeliminal/oci-rules/tools/oci_tool/archive"
 	"github.com/becomeliminal/oci-rules/tools/oci_tool/publish"
@@ -142,29 +143,50 @@ func runImport(args []string) error {
 		return err
 	}
 	for i, layer := range layers {
-		digest, err := layer.Digest()
-		if err != nil {
-			return err
-		}
-		blob, err := layer.Compressed()
-		if err != nil {
-			return fmt.Errorf("layer %d: %w", i, err)
-		}
-		out, err := os.Create(filepath.Join(*blobsOut, digest.Hex))
-		if err != nil {
-			blob.Close()
-			return err
-		}
-		_, err = io.Copy(out, blob)
-		blob.Close()
-		if closeErr := out.Close(); err == nil {
-			err = closeErr
-		}
-		if err != nil {
+		if err := placeBlob(*layoutPath, layer, *blobsOut); err != nil {
 			return fmt.Errorf("layer %d: %w", i, err)
 		}
 	}
 	return writeJSON(*baseOut, base)
+}
+
+// placeBlob puts layer's compressed blob in dir under its digest's hex. It is
+// a hard link to the layout's own file, so a base's layers are on disk once
+// however large they are; ReadLayout has checked the file against its digest,
+// and nothing writes to a blob once it exists. Where the two directories
+// cannot share a file (another filesystem, or one with no hard links) the
+// blob is copied.
+func placeBlob(layoutPath string, layer v1.Layer, dir string) error {
+	digest, err := layer.Digest()
+	if err != nil {
+		return err
+	}
+	out := filepath.Join(dir, digest.Hex)
+	// Resolved first: linking a symlink links the symlink, not the blob.
+	if blob, err := filepath.EvalSymlinks(filepath.Join(layoutPath, "blobs", digest.Algorithm, digest.Hex)); err == nil {
+		if os.Link(blob, out) == nil {
+			return nil
+		}
+	}
+	return copyBlob(layer, out)
+}
+
+// copyBlob writes layer's compressed blob to out.
+func copyBlob(layer v1.Layer, out string) error {
+	blob, err := layer.Compressed()
+	if err != nil {
+		return err
+	}
+	defer blob.Close()
+	file, err := os.Create(out)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(file, blob); err != nil {
+		file.Close()
+		return err
+	}
+	return file.Close()
 }
 
 // archiveTags is every tag a Docker archive loads as: those its spec names,

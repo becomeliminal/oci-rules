@@ -44,6 +44,7 @@ go_test(
         "archive.go",
         "build.go",
         "check.go",
+        "import_test.go",
         "index.go",
         "main.go",
         "main_test.go",
