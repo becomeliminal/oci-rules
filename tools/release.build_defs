@@ -2,11 +2,11 @@
 # of each platform's binary. //package builds these same bytes from source,
 # and //package:release_hashes_test fails if they differ, so the pins can
 # be written before the release exists and checked on every change.
-OCI_TOOL_VERSION = "0.1.2"
+OCI_TOOL_VERSION = "0.1.3"
 
 OCI_TOOL_HASHES = {
-    "darwin_amd64": "2a7858107aa8890e46cd2f5361a77df2911f9dea7f4e1c305221f2cbc70a7cf6",
-    "darwin_arm64": "e721ef73aefc8cf9683850c97ccc8011ee1af01a5e945c1184ccc25b0060bed4",
-    "linux_amd64": "0bf1be761f7153d600a88f0776d65a26111093c2a03792caadbc6a3fa8132820",
-    "linux_arm64": "d1c259f3982b550ebdba809476b3d3fe7bd6c2a8df1cfff941b431de09047417",
+    "darwin_amd64": "89308e08a64af894647a7980517fc75a2e2777b030710d1baf5d6a1e8d83c36e",
+    "darwin_arm64": "9da22b33809bae3d9f320fe6faee229d459619a3f4cea69029f8bdf071dc07f8",
+    "linux_amd64": "1a68cb10b6989c5ece95f46c7b90ea8a79b5d86e7533b036ff86e839b9f9aefa",
+    "linux_arm64": "ece0a88e6cb682fb114c7d9482224cebd72b1565d1a7da5ac0b377cc86fa666a",
 }
