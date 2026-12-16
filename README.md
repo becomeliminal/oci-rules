@@ -18,7 +18,7 @@ plugin_repo(
     name = "oci",
     owner = "becomeliminal",
     plugin = "oci-rules",
-    revision = "v0.1.2",
+    revision = "v0.1.3",
 )
 ```
 

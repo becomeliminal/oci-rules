@@ -4,7 +4,10 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"io"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"testing"
@@ -174,6 +177,72 @@ func TestWrite_RefusesASpecThatDoesNotNameExactlyOnePlace(t *testing.T) {
 			require.Error(t, err)
 			require.Contains(t, err.Error(), tc.want)
 			require.Zero(t, out.Len())
+		})
+	}
+}
+
+func TestWrite_StreamsTheLayerABufferedWriteGives(t *testing.T) {
+	// GIVEN a file of several megabytes, half of it incompressible, so the
+	// layer spans many gzip blocks and many writes
+	content := make([]byte, 8<<20)
+	_, err := rand.New(rand.NewSource(1)).Read(content[:4<<20])
+	require.NoError(t, err)
+	big := filepath.Join(t.TempDir(), "big")
+	require.NoError(t, os.WriteFile(big, content, 0o600))
+	spec := Spec{Entries: []Entry{
+		{Path: "/opt/big", Kind: KindFile, Source: big},
+		{Path: "/opt/link", Kind: KindSymlink, Target: "big"},
+	}}
+	// AND the layer made by holding the whole tar, then compressing it with
+	// one write
+	entries, err := normalise(spec)
+	require.NoError(t, err)
+	sizes, _, err := inspect(entries)
+	require.NoError(t, err)
+	var tarBytes bytes.Buffer
+	require.NoError(t, writeTar(entries, sizes, &tarBytes))
+	var buffered bytes.Buffer
+	zw, err := gzip.NewWriterLevel(&buffered, GzipLevel)
+	require.NoError(t, err)
+	_, err = zw.Write(tarBytes.Bytes())
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	diffID := sha256.Sum256(tarBytes.Bytes())
+	digest := sha256.Sum256(buffered.Bytes())
+
+	// WHEN the layer is written
+	blob, meta := build(t, spec)
+
+	// THEN it is the same bytes, and its metadata describes them
+	require.True(t, bytes.Equal(buffered.Bytes(), blob))
+	require.Equal(t, Meta{
+		SchemaVersion: 1,
+		MediaType:     MediaType,
+		Digest:        "sha256:" + hex.EncodeToString(digest[:]),
+		Size:          int64(buffered.Len()),
+		DiffID:        "sha256:" + hex.EncodeToString(diffID[:]),
+	}, meta)
+}
+
+func TestCopySource_RefusesASourceThatIsNotTheSizeItWas(t *testing.T) {
+	// GIVEN a source of five bytes
+	source := filepath.Join(t.TempDir(), "source")
+	require.NoError(t, os.WriteFile(source, []byte("12345"), 0o600))
+
+	for _, tc := range []struct {
+		name string
+		size int64
+		want string
+	}{
+		{"it has shrunk", 6, "source " + source + " changed while the layer was written: it held 6 bytes and now holds 5"},
+		{"it has grown", 4, "source " + source + " changed while the layer was written: it held 4 bytes and now holds more"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// WHEN it is copied as a file of another size
+			err := copySource(io.Discard, source, tc.size)
+
+			// THEN the copy is refused
+			require.EqualError(t, err, tc.want)
 		})
 	}
 }

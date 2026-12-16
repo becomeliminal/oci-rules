@@ -18,7 +18,6 @@ package layer
 
 import (
 	"archive/tar"
-	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
@@ -114,16 +113,19 @@ const (
 	symlinkMode     int64 = 0o777
 )
 
-// Write validates the spec, then writes the layer's compressed bytes to w and
-// returns its metadata. Nothing is written if the spec is invalid.
+// Write validates the spec and its sources, then writes the layer's compressed
+// bytes to w and returns its metadata. Nothing is written if the spec is
+// invalid, a source cannot be used, or an executable is built for another
+// platform than the spec's.
+//
+// The layer is streamed: each source is copied through the tar, the two
+// digests and gzip to w, so the memory used does not grow with the layer.
 func Write(spec Spec, w io.Writer) (Meta, error) {
 	entries, err := normalise(spec)
 	if err != nil {
 		return Meta{}, err
 	}
-
-	var tarBytes bytes.Buffer
-	binaries, err := writeTar(entries, &tarBytes)
+	sizes, binaries, err := inspect(entries)
 	if err != nil {
 		return Meta{}, err
 	}
@@ -134,31 +136,40 @@ func Write(spec Spec, w io.Writer) (Meta, error) {
 			}
 		}
 	}
-	diffID := sha256.Sum256(tarBytes.Bytes())
 
-	var gz bytes.Buffer
-	zw, err := gzip.NewWriterLevel(&gz, GzipLevel)
+	digest := sha256.New()
+	blob := &countingWriter{w: io.MultiWriter(w, digest)}
+	zw, err := gzip.NewWriterLevel(blob, GzipLevel)
 	if err != nil {
 		return Meta{}, err
 	}
-	if _, err := zw.Write(tarBytes.Bytes()); err != nil {
+	diffID := sha256.New()
+	if err := writeTar(entries, sizes, io.MultiWriter(zw, diffID)); err != nil {
 		return Meta{}, err
 	}
 	if err := zw.Close(); err != nil {
 		return Meta{}, err
 	}
-	digest := sha256.Sum256(gz.Bytes())
-	if _, err := w.Write(gz.Bytes()); err != nil {
-		return Meta{}, err
-	}
 	return Meta{
 		SchemaVersion: 1,
 		MediaType:     MediaType,
-		Digest:        "sha256:" + hex.EncodeToString(digest[:]),
-		Size:          int64(gz.Len()),
-		DiffID:        "sha256:" + hex.EncodeToString(diffID[:]),
+		Digest:        "sha256:" + hex.EncodeToString(digest.Sum(nil)),
+		Size:          blob.n,
+		DiffID:        "sha256:" + hex.EncodeToString(diffID.Sum(nil)),
 		Binaries:      binaries,
 	}, nil
+}
+
+// countingWriter counts the bytes written through it.
+type countingWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n += int64(n)
+	return n, err
 }
 
 func sortedKeys(m map[string]string) []string {
@@ -328,8 +339,68 @@ func cleanPath(p string) (string, error) {
 // epoch is every entry's modification time.
 var epoch = time.Unix(0, 0).UTC()
 
-func writeTar(entries []Entry, w io.Writer) (map[string]string, error) {
+// headerLen is how much of a file platformOf needs: an ELF header's machine
+// field ends at byte 20, and the other formats it knows need fewer.
+const headerLen = 20
+
+// inspect checks every file entry's source before anything is written, and
+// returns each source's size by entry path and the platform of each
+// executable or shared object by absolute image path.
+func inspect(entries []Entry) (map[string]int64, map[string]string, error) {
+	sizes := map[string]int64{}
 	var binaries map[string]string
+	for _, e := range entries {
+		if e.Kind != KindFile {
+			continue
+		}
+		info, err := os.Stat(e.Source)
+		if err != nil {
+			return nil, nil, fmt.Errorf("/%s: %w", e.Path, err)
+		}
+		if !info.Mode().IsRegular() {
+			return nil, nil, fmt.Errorf("/%s: source %s is not a regular file", e.Path, e.Source)
+		}
+		if e.Mode == nil && info.Mode().Perm()&0o111 != 0 {
+			return nil, nil, fmt.Errorf("/%s: source %s is executable; declare its mode, because an input's executable bit differs between local and remote builds", e.Path, e.Source)
+		}
+		sizes[e.Path] = info.Size()
+		header, err := readHeader(e.Source)
+		if err != nil {
+			return nil, nil, fmt.Errorf("/%s: %w", e.Path, err)
+		}
+		if platform, ok := platformOf(header); ok {
+			if binaries == nil {
+				binaries = map[string]string{}
+			}
+			binaries["/"+e.Path] = platform
+		}
+	}
+	return sizes, binaries, nil
+}
+
+// readHeader is the first headerLen bytes of the file at path, or all of a
+// shorter file.
+func readHeader(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	header := make([]byte, headerLen)
+	n, err := io.ReadFull(f, header)
+	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+		f.Close()
+		return nil, err
+	}
+	if err := f.Close(); err != nil {
+		return nil, err
+	}
+	return header[:n], nil
+}
+
+// writeTar writes the entries as a tar to w, copying each file from its
+// source. sizes holds each file entry's size as inspect read it: a source
+// that has changed since is refused, because its header is already written.
+func writeTar(entries []Entry, sizes map[string]int64, w io.Writer) error {
 	tw := tar.NewWriter(w)
 	for _, e := range entries {
 		hdr := &tar.Header{
@@ -338,7 +409,6 @@ func writeTar(entries []Entry, w io.Writer) (map[string]string, error) {
 			Gid:     e.GID,
 			ModTime: epoch,
 		}
-		var data []byte
 		switch e.Kind {
 		case KindDir:
 			hdr.Typeflag = tar.TypeDir
@@ -352,38 +422,45 @@ func writeTar(entries []Entry, w io.Writer) (map[string]string, error) {
 			hdr.Typeflag = tar.TypeReg
 			hdr.Mode = defaultFileMode
 		case KindFile:
-			info, err := os.Stat(e.Source)
-			if err != nil {
-				return nil, fmt.Errorf("/%s: %w", e.Path, err)
-			}
-			if !info.Mode().IsRegular() {
-				return nil, fmt.Errorf("/%s: source %s is not a regular file", e.Path, e.Source)
-			}
-			if e.Mode == nil && info.Mode().Perm()&0o111 != 0 {
-				return nil, fmt.Errorf("/%s: source %s is executable; declare its mode, because an input's executable bit differs between local and remote builds", e.Path, e.Source)
-			}
-			data, err = os.ReadFile(e.Source)
-			if err != nil {
-				return nil, fmt.Errorf("/%s: %w", e.Path, err)
-			}
 			hdr.Typeflag = tar.TypeReg
 			hdr.Mode = modeOr(e.Mode, defaultFileMode)
-			hdr.Size = int64(len(data))
-			if platform, ok := platformOf(data); ok {
-				if binaries == nil {
-					binaries = map[string]string{}
-				}
-				binaries["/"+e.Path] = platform
-			}
+			hdr.Size = sizes[e.Path]
 		}
 		if err := tw.WriteHeader(hdr); err != nil {
-			return nil, fmt.Errorf("/%s: %w", e.Path, err)
+			return fmt.Errorf("/%s: %w", e.Path, err)
 		}
-		if _, err := tw.Write(data); err != nil {
-			return nil, fmt.Errorf("/%s: %w", e.Path, err)
+		if e.Kind != KindFile {
+			continue
+		}
+		if err := copySource(tw, e.Source, hdr.Size); err != nil {
+			return fmt.Errorf("/%s: %w", e.Path, err)
 		}
 	}
-	return binaries, tw.Close()
+	return tw.Close()
+}
+
+// copySource copies the file at path to w, and fails unless it holds exactly
+// size bytes.
+func copySource(w io.Writer, path string, size int64) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	copied, err := io.Copy(w, io.LimitReader(f, size+1))
+	if err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if copied < size {
+		return fmt.Errorf("source %s changed while the layer was written: it held %d bytes and now holds %d", path, size, copied)
+	}
+	if copied > size {
+		return fmt.Errorf("source %s changed while the layer was written: it held %d bytes and now holds more", path, size)
+	}
+	return nil
 }
 
 func modeOr(mode *int64, fallback int64) int64 {
