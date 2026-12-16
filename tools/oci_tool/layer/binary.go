@@ -20,6 +20,11 @@ var (
 	}
 )
 
+// elfMachineCUDA is the e_machine of NVIDIA CUDA device code (EM_CUDA): a
+// .cubin or a fatbin's kernels, which a GPU runs and no host CPU does. An
+// image for any platform may hold it.
+const elfMachineCUDA = 0xbe
+
 // javaMajorFloor is the lowest class-file major version. A Java class file
 // starts with the same four bytes as a universal Mach-O binary; the next
 // four are its version, at least this, where a universal binary has its
@@ -28,7 +33,8 @@ const javaMajorFloor = 45
 
 // platformOf is the platform of the executable or shared object data holds,
 // read from its header ("linux/amd64", "darwin/arm64"), and false for
-// anything that is not one: a script, a text file, a timezone file.
+// anything that is not one: a script, a text file, a timezone file, or code
+// for a device that is not the host's processor (CUDA kernels).
 //
 // ELF is reported as linux: an image runs Linux, and a binary for another
 // ELF system is not one this plugin builds.
@@ -43,6 +49,9 @@ func platformOf(data []byte) (string, bool) {
 			machine = binary.BigEndian.Uint16(data[18:20])
 		default:
 			return "linux/unknown-byte-order", true
+		}
+		if machine == elfMachineCUDA {
+			return "", false
 		}
 		if arch, ok := elfMachines[machine]; ok {
 			return "linux/" + arch, true

@@ -18,7 +18,7 @@ plugin_repo(
     name = "oci",
     owner = "becomeliminal",
     plugin = "oci-rules",
-    revision = "v0.1.1",
+    revision = "v0.1.2",
 )
 ```
 
@@ -119,7 +119,9 @@ Whether or not `platform` is set, each regular file's header is read. An
 ELF or Mach-O file is recorded in `|meta`'s `binaries`, and `oci_image`
 refuses any that isn't the image's platform, naming it. With `platform`,
 the layer refuses it first. So a Mac's darwin/arm64 binary can't become a
-linux/amd64 image.
+linux/amd64 image. CUDA device code (a `.cubin`, an ELF whose machine is
+`EM_CUDA`) is not a binary for a platform: a GPU runs it, so it is neither
+recorded nor refused.
 
 Building for another platform needs a toolchain that can. For Go, that's
 the standard library for the target platform, and, with CGO on, a C

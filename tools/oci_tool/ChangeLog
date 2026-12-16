@@ -1,3 +1,8 @@
+Version 0.1.2
+-------------
+    * CUDA device code (an ELF whose machine is EM_CUDA: a .cubin) is not a
+      binary for a platform, so a layer or image for any platform holds it.
+
 Version 0.1.1
 -------------
     * import hard-links each layer's blob to the layout's file, and copies it

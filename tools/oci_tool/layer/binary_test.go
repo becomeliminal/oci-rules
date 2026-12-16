@@ -40,6 +40,7 @@ func TestPlatformOf_ReadsThePlatformAHeaderNames(t *testing.T) {
 		{"an amd64 ELF", elf(0x3e), "linux/amd64", true},
 		{"an arm64 ELF", elf(0xb7), "linux/arm64", true},
 		{"an ELF for another machine", elf(0x28), "linux/elf-machine-0x28", true},
+		{"CUDA device code", elf(0xbe), "", false},
 		{"an arm64 Mach-O", macho(0x0100000c), "darwin/arm64", true},
 		{"an amd64 Mach-O", macho(0x01000007), "darwin/amd64", true},
 		{"a universal Mach-O", "\xca\xfe\xba\xbe\x00\x00\x00\x02", "darwin/universal", true},
@@ -114,4 +115,19 @@ func TestWrite_AcceptsABinaryBuiltForTheLayersPlatform(t *testing.T) {
 
 	// THEN it is written, recording it
 	require.Equal(t, map[string]string{"/app": "linux/amd64"}, meta.Binaries)
+}
+
+func TestWrite_AcceptsCUDADeviceCodeInALayerForAnyPlatform(t *testing.T) {
+	// GIVEN a linux/amd64 layer holding a CUDA kernel, which a GPU runs and
+	// no host processor does
+	cubin := writeInput(t, elf(0xbe), 0o644, time.Now())
+
+	// WHEN it is written
+	_, meta := build(t, Spec{Platform: "linux/amd64", Entries: []Entry{
+		{Path: "/opt/kernels/gemm.cubin", Kind: KindFile, Source: cubin},
+	}})
+
+	// THEN it is written, and the kernel is not recorded as a binary an
+	// image must match
+	require.Nil(t, meta.Binaries)
 }
