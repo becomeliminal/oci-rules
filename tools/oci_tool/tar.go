@@ -170,7 +170,7 @@ func extract(r io.Reader, out string) error {
 }
 
 // mergeDirs drops a directory entry that repeats an earlier one exactly
-// (same mode and owner): several tarballs each holding /usr give the layer
+// (same mode and owner): several tarballs or directories each holding /usr give the layer
 // one /usr. Any other repeat is left for the layer to refuse as declared
 // twice.
 func mergeDirs(entries []layer.Entry) []layer.Entry {

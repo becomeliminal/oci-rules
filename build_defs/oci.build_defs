@@ -59,6 +59,8 @@ def oci_layer(
         files:dict={},
         trees:dict={},
         tars:list=[],
+        dirs:dict={},
+        exclude:list=[],
         platform:str=None,
         modes:dict={},
         owners:dict={},
@@ -93,6 +95,30 @@ def oci_layer(
         above it fails the build, naming it. An absolute symlink target is
         kept: it resolves against the image's own root. A hard link
         becomes a copy of the file it links to.
+      dirs: Absolute image directory to a rule whose one output is a
+        directory (an unpacked toolkit, an installed package), or that output
+        selected with `|output`: `{"/usr/local/toolkit": ":toolkit"}` puts the
+        output's bin/cc at /usr/local/toolkit/bin/cc. "/" takes a whole
+        filesystem. A file with any executable bit is written 0755 and any
+        other 0644, never its own mode; a directory 0755, an empty one
+        included. All of it is owned as `owners` says for the image
+        directory, which is itself 0755, 0:0, like any parent. A symlink is
+        kept, never followed, under the same rules as in `tars`, and so is
+        the merging of a directory several sources hold alike. A device,
+        socket or FIFO, an empty output, or one that isn't a directory fails
+        the build. The rule is built for the host, as in `trees`; for another
+        platform, name it there (`///linux_amd64//pkg:toolkit`).
+        Please compares a rebuilt directory by its files' contents alone. A
+        change to only its files' modes or names, its symlinks' targets or its
+        empty directories can go unnoticed in an incremental build and leave
+        the layer as it was; `plz clean` of both the directory's rule and this
+        one, by name, clears it. Don't set `binary = True` on the directory's
+        rule: it marks every file in it executable.
+      exclude: What to leave out of `dirs`. A pattern starting with "/" is an
+        image path, left out with everything under it; any other is a glob
+        matched on the name of each file, symlink and directory
+        ("*_static.a"), and a directory it matches is left out whole. A
+        pattern that matches nothing in `dirs` fails the build.
       platform: The platform the built files are for ("linux/amd64"). Each
         build label in `files` is then built in that platform's architecture
         subrepo (`///linux_amd64//pkg:target`), whatever the host: on a host
@@ -104,8 +130,10 @@ def oci_layer(
       modes: Image path to its permission bits, as an octal string ("0755").
         A string, not a number: this BUILD language reads 0o755 as the
         decimal 755. A file whose input is executable must be listed: an
-        input's executable bit differs between local and remote builds, so it
-        is never inherited. Files default to "0644", directories to "0755".
+        input's executable bit is not stable (Please marks a `binary` rule's
+        outputs executable, and doesn't count a change to the bit alone as a
+        change to an output), so it is never inherited here. Files default to
+        "0644", directories to "0755".
       owners: Image path to `{"uid": int, "gid": int}`. Everything else is
         owned by 0:0.
       symlinks: Image path to the link target, written as given.
@@ -120,11 +148,11 @@ def oci_layer(
       test_only: If True, only tests may depend on it.
       tool: The oci-tool to run, overriding the plugin's OciTool.
     """
-    paths = files.keys() + trees.keys() + symlinks.keys() + empty_dirs + whiteouts + opaque_dirs
+    paths = files.keys() + trees.keys() + dirs.keys() + symlinks.keys() + empty_dirs + whiteouts + opaque_dirs
     seen = {}
     for p in paths:
         if p in seen:
-            fail(f"oci_layer {name}: {p} is declared more than once across files, trees, symlinks, empty_dirs, whiteouts and opaque_dirs")
+            fail(f"oci_layer {name}: {p} is declared more than once across files, trees, dirs, symlinks, empty_dirs, whiteouts and opaque_dirs")
         seen[p] = True
     for p in modes.keys():
         if p not in files and p not in empty_dirs:
@@ -136,6 +164,8 @@ def oci_layer(
             fail(f"oci_layer {name}: owners names {p}, which it does not declare")
         if sorted(owner.keys()) != ["gid", "uid"]:
             fail(f"oci_layer {name}: owners[{p}] must be exactly {{\"uid\": ..., \"gid\": ...}}")
+    if exclude and not dirs:
+        fail(f"oci_layer {name}: exclude leaves things out of dirs, but there are none")
 
     platform = _platform("oci_layer", name, platform)
     arch = _ARCH_SUBREPOS[platform] if platform else None
@@ -170,6 +200,12 @@ def oci_layer(
         group = f"x{i}"
         srcs[group] = [tar]
         entries.append({"path": "/", "kind": "tar", "source": group, "uid": 0, "gid": 0})
+    for i, p in enumerate(sorted(dirs.keys())):
+        if not p.startswith("/"):
+            fail(f"oci_layer {name}: dirs names {p}; a directory's contents are placed under an absolute directory")
+        group = f"d{i}"
+        srcs[group] = [dirs[p]]
+        entries.append(_owned({"path": p, "kind": "contents", "source": group}, owners.get(p)))
     for p in sorted(symlinks.keys()):
         entries.append(_owned({"path": p, "kind": "symlink", "target": symlinks[p]}, owners.get(p)))
     for p in sorted(empty_dirs):
@@ -186,11 +222,13 @@ def oci_layer(
             fail(f"oci_layer {name}: owners names {p}, an opaque directory, which is 0755 and owned 0:0")
         entries.append({"path": p, "kind": "opaque", "uid": 0, "gid": 0})
     if not entries:
-        fail(f"oci_layer {name}: declares nothing; give it files, trees, tars, symlinks, empty_dirs, whiteouts or opaque_dirs")
+        fail(f"oci_layer {name}: declares nothing; give it files, trees, tars, dirs, symlinks, empty_dirs, whiteouts or opaque_dirs")
 
     layer_spec = {"entries": entries}
     if platform:
         layer_spec["platform"] = platform
+    if exclude:
+        layer_spec["exclude"] = exclude
     text = json(layer_spec)
     spec = genrule(
         name = f"_{name}#spec",

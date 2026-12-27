@@ -18,7 +18,7 @@ plugin_repo(
     name = "oci",
     owner = "becomeliminal",
     plugin = "oci-rules",
-    revision = "v0.1.3",
+    revision = "v0.1.4",
 )
 ```
 
@@ -98,6 +98,8 @@ layouts read `|blob`.
 | `files` | absolute image path to the label or file placed there; each must produce exactly one file (select one with `\|output`) |
 | `trees` | absolute image directory to a rule whose every output is placed under it at its path relative to that rule's package: `{"/data": "//docs:docs"}` puts `docs/faq/a.md` at `/data/faq/a.md`. For a set of data files a `files` map cannot name (a glob). Each file is `0644`; an executable belongs in `files`. A file outside the rule's package fails the build |
 | `tars` | rules whose output is a tarball, plain or gzipped (a package's data, another tool's filesystem), every entry held as the tarball has it: its whole mode (setuid, setgid and sticky bits included, as dpkg and apk install a package's; an entry the rule declares itself may set permission bits only), owner and link target, times at the epoch, as rules_oci's `tars`. A directory several tarballs hold alike is written once; any other path declared twice, a device, a name leaving the image root, or a relative symlink target climbing above it fails the build; an absolute target is kept, since it resolves against the image's own root. A hard link becomes a copy of its file |
+| `dirs` | absolute image directory to a rule whose one output is a directory (select one with `\|output`), whose contents are placed under it: [below](#directories) |
+| `exclude` | what to leave out of `dirs`: an image path (starting with `/`) with everything under it, or a glob for a base name. A pattern that matches nothing fails the build |
 | `modes` | image path to permission bits as an **octal string**, `"0755"` |
 | `owners` | image path to `{"uid": int, "gid": int}`; everything else is `0:0` |
 | `symlinks` | image path to link target, written as given |
@@ -105,6 +107,45 @@ layouts read `|blob`.
 | `whiteouts` | image paths to delete, with everything under them, from the layers below |
 | `opaque_dirs` | directories whose contents from the layers below are hidden; what this layer puts there stays |
 | `platform` | the platform the built files are for, `"linux/amd64"` or `"linux/arm64"`: see below |
+
+### Directories
+
+A rule whose output is a directory, such as an unpacked toolkit or an
+installed package, goes into a layer with `dirs`:
+
+```python
+oci_layer(
+    name = "toolkit_layer",
+    dirs = {"/usr/local/toolkit": ":toolkit"},
+    exclude = [
+        "/usr/local/toolkit/lib64",  # this path and everything under it
+        "*_static.a",  # any file, symlink or directory of this name
+    ],
+)
+```
+
+`:toolkit`'s `bin/cc` is at `/usr/local/toolkit/bin/cc`; `"/"` takes a whole
+filesystem.
+
+* A file with any executable bit is `0755` and any other is `0644`, never its
+  own mode. Directories are `0755`, empty ones included.
+* All of it is owned by `owners[<image directory>]`, or `0:0`. The image
+  directory itself is `0755`, `0:0`, like any parent.
+* A symlink is kept, never followed. A relative target that climbs above the
+  image root fails the build; an absolute one is kept.
+* A device, socket or FIFO, an empty output, or an output that isn't a
+  directory fails the build.
+* A directory several sources hold alike is written once, as for `tars`; any
+  other path declared twice fails.
+* The rule is built for the host, as for `trees`. For another platform, name
+  it there: `///linux_amd64//third_party/toolkit`.
+
+Please compares a rebuilt directory by its files' contents alone. A change to
+only its files' modes or names, its symlinks' targets or its empty directories
+can go unnoticed in an incremental build, and leave the layer as it was.
+`plz clean //pkg:toolkit //pkg:toolkit_layer`, naming both the directory's rule
+and the layer, clears it; `--rebuild` does not. Don't set `binary = True` on the
+directory's rule: it marks every file in it executable.
 
 ### Platform
 
@@ -138,9 +179,11 @@ host, and the test suite pins golden digests to hold it there.
 * Every timestamp is the Unix epoch. Owners are numeric; no user or group
   names are written, and the host's user database is never read.
 * Regular files are `0644` and directories `0755` unless `modes` says
-  otherwise. An input file with an executable bit **must** have its mode
-  declared: remote executors leave build outputs `0555` and a local build
-  leaves them `0755`, so the bit is never inherited.
+  otherwise. A `files` input with an executable bit **must** have its mode
+  declared: Please marks a `binary` rule's outputs executable, and doesn't
+  count a change to the bit alone as a change to an output, so the bit is not
+  inherited. A directory in `dirs` holds too many files to declare, so there
+  the bit is read.
 * Compression is Go's `compress/gzip` at level 6, with no name or time in the
   header. The compressed bytes are therefore fixed by the Go toolchain that
   builds `oci-tool`: a Go upgrade can change every `digest`, while `diff_id`

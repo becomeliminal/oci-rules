@@ -83,17 +83,17 @@ func TestWrite_TheSameSpecAndBytesGiveTheSameLayerWhateverTheHostDid(t *testing.
 }
 
 func TestWrite_AnExecutableKeepsItsDeclaredModeWhateverTheInputSays(t *testing.T) {
-	// GIVEN one binary as a local build leaves it (0755) and as a remote
-	// executor does (0555)
-	local := writeInput(t, "\x7fELF binary", 0o755, time.Unix(1, 0))
-	remote := writeInput(t, "\x7fELF binary", 0o555, time.Unix(2, 0))
+	// GIVEN one binary as its build action leaves it (0755) and as Please
+	// marks a binary rule's output (0555)
+	built := writeInput(t, "\x7fELF binary", 0o755, time.Unix(1, 0))
+	marked := writeInput(t, "\x7fELF binary", 0o555, time.Unix(2, 0))
 
 	// WHEN each is placed with mode 0755 declared
-	blobLocal, _ := build(t, Spec{Entries: []Entry{{Path: "/app", Kind: KindFile, Source: local, Mode: mode(0o755)}}})
-	blobRemote, _ := build(t, Spec{Entries: []Entry{{Path: "/app", Kind: KindFile, Source: remote, Mode: mode(0o755)}}})
+	blobBuilt, _ := build(t, Spec{Entries: []Entry{{Path: "/app", Kind: KindFile, Source: built, Mode: mode(0o755)}}})
+	blobMarked, _ := build(t, Spec{Entries: []Entry{{Path: "/app", Kind: KindFile, Source: marked, Mode: mode(0o755)}}})
 
 	// THEN the layers are identical
-	require.Equal(t, blobLocal, blobRemote)
+	require.Equal(t, blobBuilt, blobMarked)
 }
 
 func TestWrite_TheTarListsParentsFirstWithFixedOwnersModesAndTimes(t *testing.T) {

@@ -7,8 +7,9 @@
 // the Unix epoch, owners are numeric and default to root, and nothing reads
 // the host's user database. A regular file is 0644 unless the spec says
 // otherwise; an executable input must have its mode declared, because the
-// executable bit on an input is not stable (remote executors mark build
-// outputs 0555, a local build leaves them 0755).
+// executable bit on an input is not stable: a local build marks a binary rule's
+// outputs 0555 and leaves any other as its action set it, and Please doesn't
+// count a change to the bit alone as a change to the output.
 //
 // The layer is a tar compressed with Go's compress/gzip at level 6, so its
 // bytes are fixed by the Go toolchain that builds this tool. Upgrading Go can
@@ -361,7 +362,7 @@ func inspect(entries []Entry) (map[string]int64, map[string]string, error) {
 			return nil, nil, fmt.Errorf("/%s: source %s is not a regular file", e.Path, e.Source)
 		}
 		if e.Mode == nil && info.Mode().Perm()&0o111 != 0 {
-			return nil, nil, fmt.Errorf("/%s: source %s is executable; declare its mode, because an input's executable bit differs between local and remote builds", e.Path, e.Source)
+			return nil, nil, fmt.Errorf("/%s: source %s is executable; declare its mode, because an input's executable bit is not stable", e.Path, e.Source)
 		}
 		sizes[e.Path] = info.Size()
 		header, err := readHeader(e.Source)
