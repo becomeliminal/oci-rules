@@ -79,6 +79,8 @@ func main() {
 type ruleSpec struct {
 	Entries  []ruleEntry `json:"entries"`
 	Platform string      `json:"platform,omitempty"`
+	// Exclude is what the layer leaves out of its directories (kindContents).
+	Exclude []string `json:"exclude,omitempty"`
 }
 
 // kindTree is a rule entry that is not a layer.Entry itself: every file of
@@ -87,7 +89,7 @@ type ruleSpec struct {
 const kindTree layer.Kind = "tree"
 
 // ruleEntry is a layer.Entry as the build rule writes it. Source names one of
-// the rule's source groups (f0, f1, t0, ...), which Please exposes as
+// the rule's source groups (f0, f1, t0, d0, ...), which Please exposes as
 // $SRCS_F0.
 // Mode is an octal string ("0755"): Please's BUILD language reads 0o755 as
 // the decimal 755, so a mode never crosses that boundary as a number.
@@ -118,6 +120,10 @@ func runLayer(args []string) error {
 	if err := spec.Decode(*specPath, &ruleSpec); err != nil {
 		return err
 	}
+	exclude, err := newExcludes(ruleSpec.Exclude)
+	if err != nil {
+		return err
+	}
 	var entries []layer.Entry
 	for _, e := range ruleSpec.Entries {
 		if e.Kind == kindTar {
@@ -145,6 +151,18 @@ func runLayer(args []string) error {
 			entries = append(entries, tree...)
 			continue
 		}
+		if e.Kind == kindContents {
+			source, err := resolveSource(e.Source)
+			if err != nil {
+				return fmt.Errorf("%s: %w", e.Path, err)
+			}
+			contents, err := contentsEntries(e, source, exclude)
+			if err != nil {
+				return fmt.Errorf("%s: %w", e.Path, err)
+			}
+			entries = append(entries, contents...)
+			continue
+		}
 		entry := layer.Entry{Path: e.Path, Kind: e.Kind, Target: e.Target, UID: e.UID, GID: e.GID}
 		if e.Mode != "" {
 			mode, err := parseMode(e.Mode)
@@ -163,6 +181,9 @@ func runLayer(args []string) error {
 		entries = append(entries, entry)
 	}
 
+	if err := exclude.unmatched(); err != nil {
+		return err
+	}
 	entries = mergeDirs(entries)
 	blob, err := os.Create(*blobPath)
 	if err != nil {

@@ -1,0 +1,9 @@
+usr/
+usr/local/
+usr/local/toolkit/
+usr/local/toolkit/bin/
+usr/local/toolkit/bin/cc
+usr/local/toolkit/bin/gcc
+usr/local/toolkit/empty/
+usr/local/toolkit/lib/
+usr/local/toolkit/lib/libc.so

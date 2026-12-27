@@ -1,3 +1,8 @@
+Version 0.1.4
+-------------
+    * layer takes contents entries, everything in a directory, and exclude,
+      what to leave out of them.
+
 Version 0.1.3
 -------------
     * layer streams each file through the tar, the digests and gzip to the

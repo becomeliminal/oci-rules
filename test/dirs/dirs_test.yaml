@@ -1,0 +1,26 @@
+schemaVersion: 2.0.0
+
+fileExistenceTests:
+  - name: a read-only executable is 0755
+    path: /usr/local/toolkit/bin/cc
+    shouldExist: true
+    permissions: "-rwxr-xr-x"
+  - name: a group-writable file is 0644
+    path: /usr/local/toolkit/lib/libc.so
+    shouldExist: true
+    permissions: "-rw-r--r--"
+  - name: an empty directory is kept
+    path: /usr/local/toolkit/empty
+    shouldExist: true
+    permissions: "drwxr-xr-x"
+  - name: a path left out is not there
+    path: /usr/local/toolkit/lib64
+    shouldExist: false
+  - name: a name left out is not there
+    path: /usr/local/toolkit/lib/libc_static.a
+    shouldExist: false
+
+fileContentTests:
+  - name: the symlink resolves to the executable
+    path: /usr/local/toolkit/bin/gcc
+    expectedContents: ["^#!/bin/sh\n$"]

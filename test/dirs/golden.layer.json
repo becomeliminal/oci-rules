@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "media_type": "application/vnd.oci.image.layer.v1.tar+gzip",
+  "digest": "sha256:634e6036a8414e64027406a47fcb2afe37ffd940017013efc18117fcc6d678b4",
+  "size": 284,
+  "diff_id": "sha256:fa5bb700deae1968a0c1253e7a86a013e58663eb7721aed66a3eaa013a3c82fd"
+}
